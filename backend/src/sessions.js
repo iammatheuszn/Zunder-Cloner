@@ -190,14 +190,3 @@ export async function requireAuth(req, res, next) {
   }
 }
 
-export function getDeviceId(req) {
-  return parseCookies(req.headers.cookie)[DEVICE_COOKIE] || null;
-}
-
-export function cleanupSessions() {
-  if (blobStore) return;
-  const now = Date.now();
-  for (const [id, session] of sessions) {
-    if (now - session.createdAt > SESSION_TTL_MS) sessions.delete(id);
-  }
-}

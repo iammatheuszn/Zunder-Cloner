@@ -83,11 +83,6 @@ export async function fetchGuildChannels(credential, guildId) {
   return discordJson(credential, `/guilds/${guildId}/channels`);
 }
 
-export async function fetchGuildRoles(credential, guildId) {
-  const guild = await fetchGuild(credential, guildId);
-  return Array.isArray(guild?.roles) ? guild.roles : [];
-}
-
 export async function fetchGuildEmojis(credential, guildId) {
   return discordJson(credential, `/guilds/${guildId}/emojis`);
 }

@@ -15,8 +15,6 @@ const JOB_TTL_SECONDS = JOB_TTL / 1000;
 const ACTIVE_TTL_SECONDS = 300;
 const WAIT_MS = 500;
 
-const DEMO = process.env.DEMO === '1';
-
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -566,9 +564,8 @@ async function runClone(job, credential, originId, destinationId, options) {
     }
 
     errors = job.errors || 0;
-    const outcome = templateCode ? 'finished' : 'finished';
     job.result = { items, errors, templateCode, templateStatus };
-    job.pendingStatus = outcome;
+    job.pendingStatus = 'finished';
     return {
       items,
       errors,
@@ -703,5 +700,3 @@ export async function startClone({ accountId, credential, originId, destinationI
   return { jobId: job.id };
 }
 
-
-export { DEMO };

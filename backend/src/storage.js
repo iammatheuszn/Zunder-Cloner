@@ -256,11 +256,3 @@ export async function addHistory(accountId, entry) {
   return next;
 }
 
-export async function updateHistory(accountId, entryId, patch) {
-  const list = await readHistory(accountId);
-  const next = list.map((entry) => (
-    entry.id === entryId ? { ...entry, ...patch } : entry
-  ));
-  await writeHistory(accountId, next);
-  return next;
-}
