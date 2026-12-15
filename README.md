@@ -1,101 +1,90 @@
 # Zunder Cloner
 
-Recriação do Zunder Cloner em React + Node. A interface segue o site original; Discord, clonagem e exportação rodam no backend.
+Versão web do Zunder Cloner, com React no front e Node no back. A interface segue o site original; login, clonagem e exportações rodam no servidor.
 
-Site publicado: **https://zunder-cloner.vercel.app** (produção sem modo demo).
+Site: https://zunder-cloner.vercel.app
 
-## Recursos
+## O que tem
 
-- Landing, login e painel com as 9 abas
-- Clonagem de canais, categorias, cargos e permissões
-- Exportação de emojis, logo/banner e páginas em ZIP
-- Histórico de clonagens, temas e layout mobile
-- Modo demo opcional, apenas para desenvolvimento local
+- Login com o token da conta Discord.
+- Clonagem de canais, categorias, cargos e permissões.
+- Exportação de emojis, logo, banner e páginas em ZIP.
+- Histórico das clonagens.
+- Layout que funciona no celular.
+- Modo demo local, sem precisar de uma conta real.
 
-## Requisitos
+## Rodando
 
-- Node.js 20 ou superior
-- npm 10 ou superior
-
-## Instalação
+Node 20 ou superior e npm 10 ou superior.
 
 ```bash
 git clone https://github.com/iammatheuszn/Zunder-Cloner.git
 cd Zunder-Cloner
 npm install
-```
-
-## Desenvolvimento
-
-```bash
 npm run dev
 ```
 
-O frontend fica em `http://127.0.0.1:5600` e a API em `http://127.0.0.1:5601`.
+O frontend abre em `http://127.0.0.1:5600` e a API em `http://127.0.0.1:5601`.
 
-Para abrir o modo demo, inicie com `DEMO=1` e entre usando `demo` no campo de credencial. A produção na Vercel não define essa variável.
-
-PowerShell:
+Para testar o modo demo:
 
 ```powershell
 $env:DEMO="1"; npm run dev
 ```
 
+Depois entre com `demo` no campo de credencial. Em produção, essa variável não é definida.
+
 ## Conta real
 
-Sem o modo demo, o login usa o token da conta Discord. O token fica no backend, não volta para o navegador e, se você marcar para salvar o login, é gravado criptografado no armazenamento privado do backend.
+O token é validado no backend e não volta para o navegador. Se você marcar para salvar o login, ele é gravado criptografado no armazenamento privado do backend.
 
-O modo demo não interfere no login real: qualquer credencial diferente de `demo` é validada direto no Discord.
+O modo demo não muda o login real. Qualquer credencial diferente de `demo` vai direto para o Discord.
 
-## Produção
+## Configuração
+
+As variáveis mais importantes:
+
+```text
+PORT=5601
+HOST=127.0.0.1
+DEMO=0
+DATA_DIR=backend/data
+BLOB_STORE_ID=
+APP_ORIGIN=
+COOKIE_SECURE=0
+ENABLE_HSTS=0
+DISCORD_BOT_TOKEN=
+```
+
+`DISCORD_BOT_TOKEN` é opcional. Ele é usado para criar o modelo do servidor no fim da clonagem.
+
+Na Vercel, configure `SESSION_SECRET`, `COOKIE_SECURE=1`, `ENABLE_HSTS=1` e `BLOB_STORE_ID`. A persistência de sessões, cofre, histórico e jobs usa um Vercel Blob privado. Não ligue `DEMO=1` em produção.
+
+## Build
 
 ```bash
 npm run build
 npm start
 ```
 
-O Express serve o React e a API na mesma porta, por padrão `http://127.0.0.1:5601`.
+O Express serve o React e a API na mesma porta. Por padrão, `http://127.0.0.1:5601`.
 
-## Vercel
-
-O projeto está conectado ao repositório no GitHub e publica em `main`. Para enviar uma nova versão:
-
-```bash
-git push origin main
-```
-
-Para publicar manualmente pela CLI:
+Para publicar pela CLI:
 
 ```bash
 npx vercel --prod
 ```
 
-Na Vercel, configure `SESSION_SECRET`, `COOKIE_SECURE=1` e `ENABLE_HSTS=1`. A persistência de sessões, cofre, histórico e jobs usa um Vercel Blob privado (`BLOB_STORE_ID`). Não defina `DEMO=1` em produção.
-
-## Configuração
-
-- `PORT`: porta do backend e do site (padrão `5601`)
-- `HOST`: interface de escuta (padrão `127.0.0.1`)
-- `DEMO`: `1` ativa a conta demo
-- `DATA_DIR`: pasta do cofre e do histórico local (padrão `backend/data`)
-- `BLOB_STORE_ID`: ativa a persistência na Vercel Blob
-- `APP_ORIGIN`: origem pública usada na validação de escrita
-- `COOKIE_SECURE`: `1` envia cookies apenas por HTTPS
-- `ENABLE_HSTS`: `1` ativa o HSTS
-- `DISCORD_BOT_TOKEN`: opcional, usado para criar o modelo do servidor no fim da clonagem
-
 ## Segurança
 
-- Token do Discord apenas no backend, com criptografia AES-256-GCM quando salvo
-- Cookie de sessão `HttpOnly` e `SameSite=Lax`
-- CSP, bloqueio de iframe, `nosniff` e limite de tentativas
-- Exportação de site apenas em HTTPS na porta 443, com bloqueio de IPs privados e proteção contra DNS rebinding
-- `backend/data`, `node_modules`, o build e os arquivos `.env` ficam fora do Git
+O token fica só no backend. Quando salvo, usa AES-256-GCM. A sessão usa cookie `HttpOnly` e `SameSite=Lax`, e o projeto inclui CSP, bloqueio de iframe, `nosniff` e limite de tentativas.
 
-Se for publicar, use HTTPS, defina `APP_ORIGIN`, `COOKIE_SECURE=1` e `ENABLE_HSTS=1`.
+A exportação de site só funciona em HTTPS na porta 443, com bloqueio de IPs privados e proteção contra DNS rebinding.
+
+`backend/data`, `node_modules`, o build e os arquivos `.env` ficam fora do Git.
 
 ## Aviso
 
-Automatizar uma conta de usuário (selfbot) viola os Termos de Serviço do Discord e pode resultar em banimento. Prefira token de bot. Nunca use o token de outra pessoa e clone apenas servidores que você administra ou tem autorização para copiar.
+Automatizar conta de usuário (selfbot) vai contra os Termos do Discord e pode dar banimento. Prefira token de bot. Nunca use o token de outra pessoa e clone apenas servidores que você administra ou tem autorização para copiar.
 
 Este projeto não tem vínculo com o site original.
