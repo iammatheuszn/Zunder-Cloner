@@ -1,0 +1,11 @@
+{
+  "name": "zunder-apps-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/server.js",
+  "dependencies": {
+    "express": "^4.21.2",
+    "undici": "8.14.1"
+  }
+}
