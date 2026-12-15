@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { HeroTitle } from './BlurText.jsx';
 import { Icon } from './icons.jsx';
 
-const COMMUNITY_URL = 'https://discord.gg/zunderapps';
+const COMMUNITY_URL = 'https://github.com/iammatheuszn';
 const DockContext = createContext({ mouseX: Infinity });
 
 function Dock({ children, className, label }) {
