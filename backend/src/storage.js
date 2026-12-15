@@ -1,11 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { blobStore } from './store.js';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'backend', 'data'));
 const VAULT_FILE = path.join(DATA_DIR, 'vault.json');
 const SECRET_FILE = path.join(DATA_DIR, 'secret.key');
 const HISTORY_DIR = path.join(DATA_DIR, 'history');
+const VAULT_TTL_SECONDS = 60 * 60 * 24 * 365;
+const HISTORY_TTL_SECONDS = 60 * 60 * 24 * 90;
 
 let secretKey = null;
 let writeChain = Promise.resolve();
@@ -29,7 +32,25 @@ async function loadKey() {
   return key;
 }
 
+function envKey() {
+  const explicit = String(process.env.VAULT_KEY || '').trim();
+  if (explicit) {
+    const decoded = Buffer.from(explicit, 'base64url');
+    if (decoded.length === 32) return decoded;
+  }
+  const secret = String(process.env.SESSION_SECRET || '').trim();
+  if (secret) {
+    return crypto.createHmac('sha256', secret).update('zunder-vault').digest();
+  }
+  return null;
+}
+
 export async function initStorage() {
+  if (blobStore) {
+    secretKey = envKey();
+    if (!secretKey) throw new Error('SESSION_SECRET ou VAULT_KEY ausente para o cofre.');
+    return;
+  }
   secretKey = await loadKey();
   await ensureDirs();
 }
@@ -69,7 +90,26 @@ export function hashDevice(deviceId) {
   return crypto.createHmac('sha256', key()).update(String(deviceId)).digest('hex');
 }
 
-async function readVault() {
+function vaultKey(deviceHash) {
+  return `zunder:vault:${deviceHash}`;
+}
+
+function historyKey(accountId) {
+  const id = String(accountId || '').replace(/\D/g, '').slice(0, 20);
+  return `zunder:history:${id || 'anon'}`;
+}
+
+function parseEntries(raw) {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function readVaultFile() {
   await ensureDirs();
   try {
     const raw = await fs.readFile(VAULT_FILE, 'utf8');
@@ -81,13 +121,35 @@ async function readVault() {
   }
 }
 
-function writeVault(vault) {
+function writeVaultFile(vault) {
   writeChain = writeChain.then(async () => {
     const temp = `${VAULT_FILE}.${process.pid}.tmp`;
     await fs.writeFile(temp, JSON.stringify(vault, null, 2), { mode: 0o600 });
     await fs.rename(temp, VAULT_FILE);
   }).catch(() => {});
   return writeChain;
+}
+
+async function readVaultForDevice(deviceHash) {
+  if (blobStore) return parseEntries(await blobStore.get(vaultKey(deviceHash)));
+  const vault = await readVaultFile();
+  return vault.entries.filter((entry) => entry.deviceHash === deviceHash);
+}
+
+async function writeVaultForDevice(deviceHash, entries) {
+  if (blobStore) {
+    if (!entries.length) {
+      await blobStore.del(vaultKey(deviceHash));
+      return;
+    }
+    await blobStore.set(vaultKey(deviceHash), JSON.stringify(entries), { ex: VAULT_TTL_SECONDS });
+    return;
+  }
+  await writeVaultFile({
+    entries: (await readVaultFile()).entries
+      .filter((entry) => entry.deviceHash !== deviceHash)
+      .concat(entries),
+  });
 }
 
 function sanitizeProfile(profile) {
@@ -102,9 +164,8 @@ function sanitizeProfile(profile) {
 
 export async function listAccounts(deviceId) {
   const deviceHash = hashDevice(deviceId);
-  const vault = await readVault();
-  return vault.entries
-    .filter((entry) => entry.deviceHash === deviceHash)
+  const entries = await readVaultForDevice(deviceHash);
+  return entries
     .sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)))
     .map((entry) => sanitizeProfile(entry.profile));
 }
@@ -113,27 +174,23 @@ export async function saveAccount(deviceId, profile, credential) {
   const deviceHash = hashDevice(deviceId);
   const clean = sanitizeProfile(profile);
   const aad = `${deviceHash}:${clean.id}`;
-  const vault = await readVault();
-  vault.entries = vault.entries.filter(
-    (entry) => !(entry.deviceHash === deviceHash && entry.profile?.id === clean.id),
-  );
-  vault.entries.push({
+  const entries = await readVaultForDevice(deviceHash);
+  const next = entries.filter((entry) => entry.profile?.id !== clean.id);
+  next.push({
     deviceHash,
     profile: clean,
     credential: encrypt(credential, aad),
     savedAt: new Date().toISOString(),
   });
-  await writeVault(vault);
+  await writeVaultForDevice(deviceHash, next);
   return clean;
 }
 
 export async function getAccountCredential(deviceId, accountId) {
   const deviceHash = hashDevice(deviceId);
   const id = String(accountId || '').replace(/\D/g, '').slice(0, 20);
-  const vault = await readVault();
-  const entry = vault.entries.find(
-    (item) => item.deviceHash === deviceHash && item.profile?.id === id,
-  );
+  const entries = await readVaultForDevice(deviceHash);
+  const entry = entries.find((item) => item.profile?.id === id);
   if (!entry) return null;
   try {
     return {
@@ -148,20 +205,25 @@ export async function getAccountCredential(deviceId, accountId) {
 export async function removeAccount(deviceId, accountId) {
   const deviceHash = hashDevice(deviceId);
   const id = String(accountId || '').replace(/\D/g, '').slice(0, 20);
-  const vault = await readVault();
-  const before = vault.entries.length;
-  vault.entries = vault.entries.filter(
-    (entry) => !(entry.deviceHash === deviceHash && entry.profile?.id === id),
-  );
-  if (vault.entries.length !== before) await writeVault(vault);
+  const entries = await readVaultForDevice(deviceHash);
+  const next = entries.filter((entry) => entry.profile?.id !== id);
+  if (next.length !== entries.length) await writeVaultForDevice(deviceHash, next);
 }
 
 export async function clearAccounts(deviceId) {
   const deviceHash = hashDevice(deviceId);
-  const vault = await readVault();
-  const before = vault.entries.length;
-  vault.entries = vault.entries.filter((entry) => entry.deviceHash !== deviceHash);
-  if (vault.entries.length !== before) await writeVault(vault);
+  const entries = await readVaultForDevice(deviceHash);
+  if (entries.length) await writeVaultForDevice(deviceHash, []);
+}
+
+async function readHistoryFile(accountId) {
+  try {
+    const raw = await fs.readFile(historyFile(accountId), 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function historyFile(accountId) {
@@ -170,19 +232,17 @@ function historyFile(accountId) {
 }
 
 export async function readHistory(accountId) {
-  try {
-    const raw = await fs.readFile(historyFile(accountId), 'utf8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    return [];
-  }
+  if (blobStore) return parseEntries(await blobStore.get(historyKey(accountId)));
+  return readHistoryFile(accountId);
 }
 
 export async function writeHistory(accountId, entries) {
-  await ensureDirs();
   const list = Array.isArray(entries) ? entries.slice(0, 30) : [];
+  if (blobStore) {
+    await blobStore.set(historyKey(accountId), JSON.stringify(list), { ex: HISTORY_TTL_SECONDS });
+    return list;
+  }
+  await ensureDirs();
   const temp = `${historyFile(accountId)}.${process.pid}.tmp`;
   await fs.writeFile(temp, JSON.stringify(list, null, 2), { mode: 0o600 });
   await fs.rename(temp, historyFile(accountId));

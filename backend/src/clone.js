@@ -6,10 +6,13 @@ import {
   guildIconUrl,
 } from './discord.js';
 import { addHistory } from './storage.js';
+import { blobStore } from './store.js';
 
 const jobs = new Map();
 const activeByAccount = new Map();
 const JOB_TTL = 1000 * 60 * 60;
+const JOB_TTL_SECONDS = JOB_TTL / 1000;
+const ACTIVE_TTL_SECONDS = 300;
 const WAIT_MS = 500;
 
 const DEMO = process.env.DEMO === '1';
@@ -38,8 +41,33 @@ function createJobState(accountId, originId, destinationId) {
   };
 }
 
-export function getJob(jobId, accountId) {
-  const job = jobs.get(jobId);
+function jobKey(jobId) {
+  return `zunder:job:${jobId}`;
+}
+
+async function saveJob(job) {
+  if (blobStore) {
+    await blobStore.set(jobKey(job.id), JSON.stringify(job), { ex: JOB_TTL_SECONDS });
+    return;
+  }
+  jobs.set(job.id, job);
+}
+
+async function loadJob(jobId) {
+  if (blobStore) {
+    const raw = await blobStore.get(jobKey(jobId));
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return jobs.get(jobId) || null;
+}
+
+export async function getJob(jobId, accountId) {
+  const job = await loadJob(jobId);
   if (!job || job.accountId !== accountId) return null;
   return {
     id: job.id,
@@ -53,7 +81,57 @@ export function getJob(jobId, accountId) {
   };
 }
 
+async function reserveActive(accountId, jobId) {
+  if (blobStore) {
+    const key = `zunder:active:${accountId}`;
+    const existing = await blobStore.get(key);
+    if (existing) {
+      const active = await loadJob(existing);
+      if (active?.status === 'running') return false;
+      await blobStore.del(key);
+    }
+    await blobStore.set(key, jobId, { ex: ACTIVE_TTL_SECONDS });
+    return true;
+  }
+  const current = activeByAccount.get(accountId);
+  if (current && jobs.get(current)?.status === 'running') return false;
+  activeByAccount.set(accountId, jobId);
+  return true;
+}
+
+async function releaseActive(accountId, jobId) {
+  if (blobStore) {
+    const key = `zunder:active:${accountId}`;
+    if ((await blobStore.get(key)) === jobId) await blobStore.del(key);
+    return;
+  }
+  if (activeByAccount.get(accountId) === jobId) activeByAccount.delete(accountId);
+}
+
+function startPersistence(job) {
+  if (!blobStore) return async () => {};
+  let stopped = false;
+  let running = false;
+  const timer = setInterval(async () => {
+    if (stopped || running) return;
+    running = true;
+    try {
+      await saveJob(job);
+    } catch {}
+    running = false;
+  }, 750);
+  timer.unref?.();
+  return async () => {
+    stopped = true;
+    clearInterval(timer);
+    try {
+      await saveJob(job);
+    } catch {}
+  };
+}
+
 function cleanupJobs() {
+  if (blobStore) return;
   const now = Date.now();
   for (const [id, job] of jobs) {
     if (job.completedAt && now - new Date(job.completedAt).getTime() > JOB_TTL) {
@@ -210,7 +288,7 @@ async function runDemo(job, options) {
   await step(180);
   job.templateCode = 'zunderdemo';
   job.result = { items, errors: job.errors || 0, templateCode: 'zunderdemo', templateStatus: null };
-  job.status = 'finished';
+  job.pendingStatus = 'finished';
   return { items, errors: job.errors || 0, templateCode: 'zunderdemo', templateStatus: null };
 }
 
@@ -490,7 +568,7 @@ async function runClone(job, credential, originId, destinationId, options) {
     errors = job.errors || 0;
     const outcome = templateCode ? 'finished' : 'finished';
     job.result = { items, errors, templateCode, templateStatus };
-    job.status = outcome;
+    job.pendingStatus = outcome;
     return {
       items,
       errors,
@@ -509,7 +587,7 @@ async function runClone(job, credential, originId, destinationId, options) {
     });
     job.errors = (job.errors || 0) + 1;
     job.result = { items, errors: job.errors };
-    job.status = 'failed';
+    job.pendingStatus = 'failed';
     job.phase = '';
     throw error;
   }
@@ -565,39 +643,38 @@ export async function startClone({ accountId, credential, originId, destinationI
     error.status = 400;
     throw error;
   }
-  const current = activeByAccount.get(accountId);
-  if (current && jobs.get(current)?.status === 'running') {
-    const error = new Error('Já existe uma clonagem em andamento nesta conta.');
-    error.status = 409;
-    throw error;
-  }
-
   const job = createJobState(accountId, String(originId), String(destinationId));
   job.originName = originGuild?.name || String(originId);
   job.destinationName = destinationGuild?.name || String(destinationId);
   job.originIcon = guildIconUrl(originGuild || {}, 64);
   job.destinationIcon = guildIconUrl(destinationGuild || {}, 64);
-  jobs.set(job.id, job);
-  activeByAccount.set(accountId, job.id);
+  await saveJob(job);
+  if (!(await reserveActive(accountId, job.id))) {
+    if (blobStore) await blobStore.del(jobKey(job.id));
+    else jobs.delete(job.id);
+    const error = new Error('Já existe uma clonagem em andamento nesta conta.');
+    error.status = 409;
+    throw error;
+  }
+  const stopPersistence = startPersistence(job);
 
-  (async () => {
-    let outcome;
+  const finish = (async () => {
     try {
-      outcome = demo
-        ? await runDemo(job, options)
-        : await runClone(job, credential, String(originId), String(destinationId), options);
+      if (demo) await runDemo(job, options);
+      else await runClone(job, credential, String(originId), String(destinationId), options);
     } catch {
-      outcome = { items: job.result?.items || 0, errors: job.errors || 1, templateCode: null, templateStatus: null };
+      job.errors = job.errors || 1;
     } finally {
+      const finalStatus = job.pendingStatus || (job.errors ? 'failed' : 'finished');
       job.completedAt = new Date().toISOString();
-      if (job.progress < 100 && job.status === 'failed') job.progress = Math.max(job.progress, 0);
+      if (job.progress < 100 && finalStatus === 'failed') job.progress = Math.max(job.progress, 0);
       const entry = {
         id: job.id,
         origin: job.originName || originId,
         destination: job.destinationName || destinationId,
         originIcon: job.originIcon || null,
         destinationIcon: job.destinationIcon || null,
-        status: job.status === 'finished'
+        status: finalStatus === 'finished'
           ? (job.errors > 0 ? 'Concluída com erros' : 'Concluída')
           : 'Interrompida',
         errors: job.errors || 0,
@@ -610,9 +687,18 @@ export async function startClone({ accountId, credential, originId, destinationI
       try {
         await addHistory(accountId, entry);
       } catch {}
-      activeByAccount.delete(accountId);
+      job.status = finalStatus;
+      await releaseActive(accountId, job.id);
+      await stopPersistence();
     }
-  })();
+  })().catch(() => {});
+
+  if (process.env.VERCEL) {
+    try {
+      const { waitUntil } = await import('@vercel/functions');
+      waitUntil(finish);
+    } catch {}
+  }
 
   return { jobId: job.id };
 }

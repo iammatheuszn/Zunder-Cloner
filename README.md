@@ -1,6 +1,8 @@
 # Zunder Cloner
 
-Recriação do Zunder Cloner em React + Node. A interface segue o site original; a parte de Discord, clonagem e exportação roda toda no backend.
+Recriação do Zunder Cloner em React + Node. A interface segue o site original; Discord, clonagem e exportação rodam no backend.
+
+Site publicado: **https://zunder-cloner.vercel.app** (produção sem modo demo).
 
 ## Recursos
 
@@ -8,7 +10,7 @@ Recriação do Zunder Cloner em React + Node. A interface segue o site original;
 - Clonagem de canais, categorias, cargos e permissões
 - Exportação de emojis, logo/banner e páginas em ZIP
 - Histórico de clonagens, temas e layout mobile
-- Modo demo com servidores e dados fictícios
+- Modo demo opcional, apenas para desenvolvimento local
 
 ## Requisitos
 
@@ -31,7 +33,7 @@ npm run dev
 
 O frontend fica em `http://127.0.0.1:5600` e a API em `http://127.0.0.1:5601`.
 
-Para abrir o modo demo, inicie com `DEMO=1` e entre usando `demo` no campo de credencial.
+Para abrir o modo demo, inicie com `DEMO=1` e entre usando `demo` no campo de credencial. A produção na Vercel não define essa variável.
 
 PowerShell:
 
@@ -41,7 +43,7 @@ $env:DEMO="1"; npm run dev
 
 ## Conta real
 
-Sem o modo demo, o login usa o token da conta Discord. O token fica no backend, não volta para o navegador e, se você marcar para salvar o login, é gravado criptografado em `backend/data`.
+Sem o modo demo, o login usa o token da conta Discord. O token fica no backend, não volta para o navegador e, se você marcar para salvar o login, é gravado criptografado no armazenamento privado do backend.
 
 O modo demo não interfere no login real: qualquer credencial diferente de `demo` é validada direto no Discord.
 
@@ -54,12 +56,29 @@ npm start
 
 O Express serve o React e a API na mesma porta, por padrão `http://127.0.0.1:5601`.
 
+## Vercel
+
+O projeto está conectado ao repositório no GitHub e publica em `main`. Para enviar uma nova versão:
+
+```bash
+git push origin main
+```
+
+Para publicar manualmente pela CLI:
+
+```bash
+npx vercel --prod
+```
+
+Na Vercel, configure `SESSION_SECRET`, `COOKIE_SECURE=1` e `ENABLE_HSTS=1`. A persistência de sessões, cofre, histórico e jobs usa um Vercel Blob privado (`BLOB_STORE_ID`). Não defina `DEMO=1` em produção.
+
 ## Configuração
 
 - `PORT`: porta do backend e do site (padrão `5601`)
 - `HOST`: interface de escuta (padrão `127.0.0.1`)
 - `DEMO`: `1` ativa a conta demo
-- `DATA_DIR`: pasta do cofre e do histórico (padrão `backend/data`)
+- `DATA_DIR`: pasta do cofre e do histórico local (padrão `backend/data`)
+- `BLOB_STORE_ID`: ativa a persistência na Vercel Blob
 - `APP_ORIGIN`: origem pública usada na validação de escrita
 - `COOKIE_SECURE`: `1` envia cookies apenas por HTTPS
 - `ENABLE_HSTS`: `1` ativa o HSTS
@@ -71,7 +90,7 @@ O Express serve o React e a API na mesma porta, por padrão `http://127.0.0.1:56
 - Cookie de sessão `HttpOnly` e `SameSite=Lax`
 - CSP, bloqueio de iframe, `nosniff` e limite de tentativas
 - Exportação de site apenas em HTTPS na porta 443, com bloqueio de IPs privados e proteção contra DNS rebinding
-- `backend/data`, `node_modules` e o build ficam fora do Git
+- `backend/data`, `node_modules`, o build e os arquivos `.env` ficam fora do Git
 
 Se for publicar, use HTTPS, defina `APP_ORIGIN`, `COOKIE_SECURE=1` e `ENABLE_HSTS=1`.
 
